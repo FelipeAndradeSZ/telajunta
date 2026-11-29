@@ -14,7 +14,7 @@ Quem apresenta pode clicar em **Liberar anotações**. Todos na sala podem usar 
 
 O **Modo foco** amplia a transmissão e mantém os controles de voz e a lista de participantes em um painel compacto. O **Mini-player** abre uma janela flutuante de vídeo em navegadores compatíveis. Nos demais, o vídeo fica em um canto da própria página.
 
-A aba de quem criou a sala precisa ficar aberta. Para enviar o áudio, deixe **Pedir áudio** marcado e, quando o seletor oferecer essa opção, habilite-a também. Compartilhar uma aba no Chrome ou Edge costuma ser a opção mais compatível. Celulares com navegador compatível podem assistir.
+A aba de quem criou a sala precisa ficar aberta. Para enviar som, deixe **Compartilhar áudio** marcado e habilite o áudio no seletor do navegador. Ao escolher **Janela**, o TelaJunta só encaminha o áudio que o navegador identifica como do aplicativo. Se o seletor só oferecer o som do sistema, a janela será transmitida sem áudio. Ao compartilhar um site, escolha a **aba** para isolar o som dela. Escolher **Tela inteira** permite compartilhar o som do sistema. Celulares com navegador compatível podem assistir.
 
 Em **Qualidade**, a opção **Automática** prioriza até 1080p a 30 fps em salas de qualquer tamanho. **Fluidez** permite até 60 fps, **Nitidez** permite até 1440p e **Economia** limita a captura a 540p. É possível trocar durante a transmissão. A resolução original da tela e a conexão de cada participante influenciam a resolução efetiva, mostrada acima do vídeo.
 

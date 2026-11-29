@@ -214,7 +214,9 @@ function render() {
   ui['audio-option'].hidden = !canShare || ui.share.hidden || (Boolean(presenter) && !myOffer);
   ui['audio-status'].hidden = !hasVideo;
   ui['audio-icon'].setAttribute('href', hasAudio ? '#i-sound' : '#i-mute');
-  ui['audio-label'].textContent = hasAudio ? (mine ? 'Áudio sendo enviado' : 'Áudio disponível') : 'Sem áudio da tela';
+  const audioScope = mine && hasAudio ? media.getVideoTracks()[0]?.getSettings().displaySurface : null;
+  const outgoingAudio = audioScope === 'window' ? 'Áudio do aplicativo' : audioScope === 'browser' ? 'Áudio da aba' : 'Áudio do sistema';
+  ui['audio-label'].textContent = hasAudio ? (mine ? outgoingAudio : 'Áudio disponível') : 'Sem áudio da tela';
   ui['empty-title'].textContent = hasOtherPresenter ? (room.videoTimeout ? 'Não foi possível abrir o vídeo' : room.videoRecovering ? 'Reconectando à transmissão…' : 'Conectando à transmissão…')
     : connecting ? 'Conectando à sala…'
       : guestKey && !active ? 'Você recebeu um convite'
@@ -261,22 +263,36 @@ async function startScreen() {
   let capture;
   try {
     const profile = videoProfile(ui.quality.value);
+    const wantsAudio = ui['capture-audio'].checked;
     // The browser only opens the capture picker during a direct user gesture.
     const request = navigator.mediaDevices.getDisplayMedia({
       video: captureConstraints(profile),
-      audio: ui['capture-audio'].checked ? { restrictOwnAudio: true } : false,
+      audio: wantsAudio ? { restrictOwnAudio: true } : false,
       selfBrowserSurface: 'exclude',
-      systemAudio: ui['capture-audio'].checked ? 'include' : 'exclude',
+      systemAudio: wantsAudio ? 'include' : 'exclude',
+      windowAudio: wantsAudio ? 'window' : 'exclude',
       surfaceSwitching: 'include',
     });
     const target = openRoom();
     const roomIsReady = ready;
     capture = await request;
+    const surface = capture.getVideoTracks()[0]?.getSettings().displaySurface;
+    for (const track of capture.getAudioTracks()) {
+      // Chromium can fall back to "System Audio" for a window. Forward only its application loopback track.
+      const isolatedWindow = surface === 'window' && track.label === 'Application Audio';
+      if (wantsAudio && (isolatedWindow || surface === 'browser' || surface === 'monitor')) continue;
+      track.stop();
+      capture.removeTrack(track);
+    }
     if (!target || !await roomIsReady || room !== target || target.status !== 'active') {
       stopStream(capture);
       return;
     }
-    if (!target.start(capture, profile)) notice = 'A tela escolhida já foi fechada ou alguém começou a apresentar. Tente novamente.';
+    if (!target.start(capture, profile)) {
+      notice = 'A tela escolhida já foi fechada ou alguém começou a apresentar. Tente novamente.';
+    } else if (wantsAudio && surface === 'window' && !capture.getAudioTracks().length) {
+      notice = 'A janela está sem som. Se o seletor oferecer áudio do aplicativo, ative essa opção ao compartilhar. Para um site, você pode compartilhar a aba com som.';
+    }
   } catch (error) {
     stopStream(capture);
     notice = error.name === 'NotAllowedError' || error.name === 'AbortError'
