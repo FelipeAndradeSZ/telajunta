@@ -10,9 +10,13 @@ Sala de compartilhamento de tela para até seis pessoas. Qualquer participante p
 
 Em **Voz da sala**, cada pessoa pode ligar o microfone ou só ouvir. O volume da conversa é separado do som do vídeo. O microfone permanece ligado durante a troca de apresentador. Se o navegador bloquear a reprodução da conversa, clique em **Ativar som da conversa**.
 
+Quem apresenta pode clicar em **Liberar anotações**. Todos na sala podem usar **Ponteiro** ou **Desenhar** sobre o vídeo. As marcações somem em poucos segundos e são limpas ao bloquear as anotações ou trocar de apresentador.
+
+O **Modo foco** amplia a transmissão e mantém os controles de voz e a lista de participantes em um painel compacto. O **Mini-player** abre uma janela flutuante de vídeo em navegadores compatíveis. Nos demais, o vídeo fica em um canto da própria página.
+
 A aba de quem criou a sala precisa ficar aberta. Para enviar o áudio, deixe **Pedir áudio** marcado e, quando o seletor oferecer essa opção, habilite-a também. Compartilhar uma aba no Chrome ou Edge costuma ser a opção mais compatível. Celulares com navegador compatível podem assistir.
 
-Em **Qualidade**, a opção **Automática** usa até 720p e 30 fps, reduzindo a resolução quando três ou mais pessoas estão assistindo. **Fluidez** permite até 60 fps, **Nitidez** permite até 1080p e **Economia** limita a captura a 540p. É possível trocar durante a transmissão. A resolução exibida acima do vídeo é a que o navegador está reproduzindo.
+Em **Qualidade**, a opção **Automática** prioriza até 1080p a 30 fps em salas de qualquer tamanho. **Fluidez** permite até 60 fps, **Nitidez** permite até 1440p e **Economia** limita a captura a 540p. É possível trocar durante a transmissão. A resolução original da tela e a conexão de cada participante influenciam a resolução efetiva, mostrada acima do vídeo.
 
 Quem tem o convite pode entrar. O site não tem cadastro, gravação nem lista pública de salas. O vídeo e o áudio são enviados diretamente por WebRTC. A sinalização usa o PeerJS Cloud, e a conexão depende da disponibilidade do serviço, das redes dos participantes e da velocidade de envio de quem apresenta. O **Diagnóstico do vídeo** mostra os dados de conexão que o navegador consegue medir.
 

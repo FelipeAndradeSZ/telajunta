@@ -8,9 +8,9 @@
   <meta name="description" content="Compartilhe a tela e reveze a apresentação com seus amigos em uma sala ao vivo.">
   <title>TelaJunta — Compartilhe sua tela</title>
   <link rel="icon" href="./marca.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=3">
+  <link rel="stylesheet" href="./style.css?v=4">
   <script defer src="./vendor/peerjs.min.js"></script>
-  <script type="module" src="./app.js?v=3"></script>
+  <script type="module" src="./app.js?v=4"></script>
 </head>
 <body>
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -30,6 +30,11 @@
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
     <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v3m-3 0h6"/></symbol>
     <symbol id="i-mic-off" viewBox="0 0 24 24"><path d="m3 3 18 18M9 9v3a3 3 0 0 0 5 2m1-4V6a3 3 0 0 0-5.5-1.7M5 11a7 7 0 0 0 11 5.7m3-5.7a7 7 0 0 1-.3 2M12 18v3m-3 0h6"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></symbol>
+    <symbol id="i-shrink" viewBox="0 0 24 24"><path d="M4 9h5V4m6 0v5h5M9 20v-5H4m16 0h-5v5"/></symbol>
+    <symbol id="i-pip" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 12h9v8h-9zM7 8h3m-3 0v3"/></symbol>
+    <symbol id="i-pointer" viewBox="0 0 24 24"><path d="M5 3.5 20 12l-7 1.5-3.5 6z"/></symbol>
+    <symbol id="i-pen" viewBox="0 0 24 24"><path d="m4 20 4.5-1 10.7-10.7a2.5 2.5 0 0 0-3.5-3.5L5 15.5zm9-12.5 3.5 3.5"/></symbol>
   </svg>
   <header class="topbar">
     <div class="container topbar-content">
@@ -51,6 +56,10 @@
           <div class="broadcast-status">
             <span class="resolution" id="resolution" aria-label="Resolução do vídeo" hidden></span>
             <span class="live-state" id="live-state" role="status"><span class="dot"></span><span id="live-label">Fora do ar</span></span>
+            <div class="view-controls">
+              <button class="button button-quiet view-button" type="button" id="mini-player" aria-label="Mini-player" aria-pressed="false" hidden><svg class="icon" aria-hidden="true"><use href="#i-pip"/></svg><span>Mini-player</span></button>
+              <button class="button button-quiet view-button" type="button" id="focus-mode" aria-label="Modo foco" aria-pressed="false" title="Modo foco" hidden><svg class="icon" aria-hidden="true"><use id="focus-icon" href="#i-expand"/></svg><span>Modo foco</span></button>
+            </div>
           </div>
         </div>
         <div class="stage" id="stage">
@@ -61,8 +70,18 @@
             <h3 id="empty-title">Sua tela aparece aqui</h3>
             <p id="empty-caption">Escolha uma tela, janela ou aba ao iniciar.</p>
           </div>
-          <video id="screen" playsinline controls disablepictureinpicture controlslist="nodownload noremoteplayback" aria-label="Vídeo da transmissão" hidden></video>
-          <button class="button button-primary video-play" id="video-play" type="button" hidden>Reproduzir vídeo</button>
+          <p id="dock-status" class="dock-status" hidden>O vídeo está no mini-player.</p>
+          <div class="video-surface" id="video-surface" hidden>
+            <video id="screen" playsinline controls controlslist="nodownload noremoteplayback" aria-label="Vídeo da transmissão" hidden></video>
+            <canvas id="markup-canvas" class="markup-canvas" aria-hidden="true" hidden></canvas>
+            <button class="button button-primary video-play" id="video-play" type="button" hidden>Reproduzir vídeo</button>
+            <button id="dock-close" class="button dock-close" type="button" aria-label="Voltar para a sala" title="Voltar para a sala" hidden><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+          </div>
+        </div>
+        <div class="markup-tools" id="markup-tools" role="group" aria-label="Anotações da transmissão" hidden>
+          <button class="button button-quiet markup-button" type="button" id="allow-marks" hidden>Liberar anotações</button>
+          <button class="button button-quiet markup-button" type="button" id="mark-pointer" aria-pressed="false" hidden><svg class="icon" aria-hidden="true"><use href="#i-pointer"/></svg> Ponteiro</button>
+          <button class="button button-quiet markup-button" type="button" id="mark-draw" aria-pressed="false" hidden><svg class="icon" aria-hidden="true"><use href="#i-pen"/></svg> Desenhar</button>
         </div>
         <div class="broadcast-controls">
           <div class="actions">
@@ -74,9 +93,9 @@
           </div>
           <div class="video-settings">
             <label class="quality-option" id="quality-option" for="quality"><span>Qualidade</span><span class="select-wrap"><select id="quality">
-              <option value="auto">Automática</option>
+              <option value="auto">Automática · até 1080p</option>
               <option value="motion">Fluidez · até 60 fps</option>
-              <option value="detail">Nitidez · até 1080p</option>
+              <option value="detail">Nitidez · até 1440p</option>
               <option value="economy">Economia · até 540p</option>
             </select></span></label>
             <label class="audio-option" id="audio-option"><svg class="icon"><use href="#i-sound"/></svg><span>Pedir áudio</span><input id="capture-audio" type="checkbox" checked><span class="switch" aria-hidden="true"></span></label>
@@ -132,7 +151,9 @@
         <li>Use <strong>Pedir a vez</strong> durante a transmissão. Quem apresenta pode passar a tela quando quiser.</li>
       </ol>
       <p>Ligue o microfone em <strong>Voz da sala</strong>. O volume da conversa e o som da tela são independentes.</p>
-      <p>A qualidade <strong>Automática</strong> reduz o uso de internet em salas maiores. Use <strong>Fluidez</strong> para jogos e vídeos, <strong>Nitidez</strong> para textos pequenos ou <strong>Economia</strong> se a conexão estiver lenta.</p>
+      <p>Quem apresenta pode liberar o <strong>Ponteiro</strong> e o <strong>Desenhar</strong>. As marcas somem em poucos segundos. Pressione Esc para sair da ferramenta ativa.</p>
+      <p>Use <strong>Modo foco</strong> para ampliar a transmissão ou <strong>Mini-player</strong> para continuar assistindo enquanto faz outra coisa.</p>
+      <p>A qualidade <strong>Automática</strong> prioriza até 1080p. Use <strong>Nitidez</strong> para alcançar 1440p em uma tela compatível, <strong>Fluidez</strong> para jogos ou <strong>Economia</strong> se a conexão estiver lenta.</p>
       <p>O navegador decide quais fontes podem compartilhar áudio. No Chrome ou Edge, tente escolher uma aba e ativar a opção de áudio no seletor.</p>
       <p>Se você criou a sala, mantenha esta aba aberta enquanto seus amigos usam a transmissão.</p>
     </div>

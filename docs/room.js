@@ -1,4 +1,4 @@
-import { captureConstraints, limitSender, videoProfile } from './quality.js';
+import { captureConstraints, limitSender, videoProfile } from './quality.js?v=4';
 import { Voice } from './voice.js';
 
 const protocol = 'telajunta-1';
@@ -6,6 +6,7 @@ const maxPeople = 6;
 const connectionTimeout = 16000;
 const videoWait = 7000;
 const turnWait = 60000;
+const marksPerSecond = 32;
 const peerOptions = {
   config: { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }] },
 };
@@ -19,6 +20,10 @@ function randomToken() {
 
 function hex(bytes) {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function validPoint(x, y) {
+  return Number.isFinite(x) && Number.isFinite(y) && x >= 0 && y >= 0 && x <= 1 && y <= 1;
 }
 
 export function createRoomKey() {
@@ -35,13 +40,14 @@ export function stopStream(stream) {
 }
 
 export class Room {
-  constructor(key, owner, onChange) {
+  constructor(key, owner, onChange, onMark) {
     const [id, secret] = key.split('.');
     this.key = key;
     this.roomId = `telajunta-${id}`;
     this.authKey = crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
     this.owner = owner;
     this.onChange = onChange;
+    this.onMark = onMark;
     this.members = new Map();
     this.pendingControls = new Set();
     this.outgoing = new Map();
@@ -137,7 +143,10 @@ export class Room {
       if (this.status !== 'closed' && this.members.get(connection.peer)?.connection === connection) {
         this.members.delete(connection.peer);
         this.removeTurn(connection.peer);
-        if (this.presenter?.id === connection.peer) this.presenter = null;
+        if (this.presenter?.id === connection.peer) {
+          this.presenter = null;
+          this.markSession = null;
+        }
         if (!this.presenter && !this.turnOffer) this.offerNextTurn();
         this.publishState();
       }
@@ -184,6 +193,7 @@ export class Room {
       if (!authenticated || this.status === 'closed') return;
       switch (message?.type) {
         case 'state': this.applyState(message); break;
+        case 'mark': this.receiveMark(message); break;
         case 'full': this.close('A sala está cheia. O limite é de 6 pessoas.'); break;
         case 'ended': this.close('O anfitrião encerrou a sala.'); break;
         case 'reject': this.captureRejected(message.token); break;
@@ -214,15 +224,27 @@ export class Room {
           return;
         }
         this.presenter = { id, token: message.token };
+        this.markSession = null;
         this.removeTurn(id);
         this.publishState();
         break;
       case 'stop':
         if (this.presenter?.id === id && this.presenter.token === message.token) {
           this.presenter = null;
+          this.markSession = null;
           if (!this.turnOffer) this.offerNextTurn();
           this.publishState();
         }
+        break;
+      case 'mark-permission':
+        if (this.presenter?.id === id && this.presenter.token === message.token && typeof message.enabled === 'boolean'
+          && Boolean(this.markSession) !== message.enabled) {
+          this.markSession = message.enabled ? randomToken() : null;
+          this.publishState();
+        }
+        break;
+      case 'mark':
+        this.relayMark(member, message);
         break;
       case 'mic':
         if (member.voice && (message.token === null || tokenPattern.test(message.token ?? '')) && member.mic !== message.token) {
@@ -259,6 +281,30 @@ export class Room {
     }
   }
 
+  relayMark(member, message) {
+    if (!this.presenter || !this.markSession || message.session !== this.markSession || !validPoint(message.x, message.y)) return;
+    if (message.tool !== 'pointer' && (message.tool !== 'draw' || !validPoint(message.fromX, message.fromY))) return;
+
+    const now = performance.now();
+    if (!member.markRate || now - member.markRate.start >= 1000) member.markRate = { start: now, count: 0 };
+    if (member.markRate.count >= marksPerSecond) return;
+    member.markRate.count += 1;
+
+    const { tool, x, y, fromX, fromY } = message;
+    const mark = { type: 'mark', by: member.id, session: this.markSession, tool, x, y };
+    if (tool === 'draw') Object.assign(mark, { fromX, fromY });
+    if (member.id !== this.id) this.receiveMark(mark);
+    for (const { id, connection } of this.members.values()) {
+      if (id !== member.id && connection?.open) connection.send(mark);
+    }
+  }
+
+  receiveMark(mark) {
+    if (this.status === 'active' && this.markSession && mark.session === this.markSession && this.people.some(({ id }) => id === mark.by)) {
+      this.onMark(mark);
+    }
+  }
+
   canTakeScreen(id = this.id) {
     return this.turnOffer ? this.turnOffer === id : !this.presenter;
   }
@@ -290,14 +336,17 @@ export class Room {
 
   publishState() {
     const people = Array.from(this.members.values(), ({ id, name, voice, mic }) => ({ id, name, voice, mic }));
-    const state = { type: 'state', people, presenter: this.presenter, voiceEnabled: true, turnRequests: this.turnRequests, turnOffer: this.turnOffer };
+    const state = {
+      type: 'state', people, presenter: this.presenter, voiceEnabled: true, turnRequests: this.turnRequests,
+      turnOffer: this.turnOffer, marksAvailable: true, markSession: this.markSession,
+    };
     for (const { connection } of this.members.values()) {
       if (connection?.open) connection.send(state);
     }
     this.applyState(state);
   }
 
-  applyState({ people, presenter, voiceEnabled, turnRequests, turnOffer }) {
+  applyState({ people, presenter, voiceEnabled, turnRequests, turnOffer, marksAvailable, markSession }) {
     if (!Array.isArray(people) || !people.some(({ id }) => id === this.id)) return;
     const changed = this.presentationToken !== presenter?.token;
     if (changed && this.capture?.token && this.capture.token === this.presentationToken) this.releaseCapture();
@@ -306,6 +355,8 @@ export class Room {
     this.voiceEnabled = voiceEnabled === true;
     this.turnRequests = turnRequests ?? [];
     this.turnOffer = turnOffer ?? null;
+    this.marksAvailable = marksAvailable === true;
+    this.markSession = markSession ?? null;
     this.presentationToken = presenter?.token;
     this.status = 'active';
     clearTimeout(this.connectTimer);
@@ -337,7 +388,7 @@ export class Room {
       this.stop();
       this.setNotice('A sala demorou para autorizar a transmissão. Tente novamente.');
     }, 6000);
-    this.capture = { stream, token, timer, profile, qualityUpdates: Promise.resolve() };
+    this.capture = { stream, token, timer, profile, senderProfiles: new WeakMap(), qualityUpdates: Promise.resolve() };
     stream.getVideoTracks()[0].addEventListener('ended', () => {
       if (this.capture?.token === token) this.stop();
     }, { once: true });
@@ -379,7 +430,7 @@ export class Room {
     if (!capture) return;
     capture.qualityUpdates = capture.qualityUpdates.then(async () => {
       if (this.capture !== capture) return;
-      const profile = videoProfile(this.quality, this.people.length - 1);
+      const profile = videoProfile(this.quality);
       const track = capture.stream.getVideoTracks()[0];
       if ('contentHint' in track) track.contentHint = profile.hint;
       if (capture.profile !== profile) {
@@ -387,11 +438,13 @@ export class Room {
         await track.applyConstraints(captureConstraints(profile)).catch(() => {});
       }
       if (this.capture !== capture) return;
-      await Promise.allSettled(Array.from(this.outgoing.values(), (call) => {
+      await Promise.allSettled(Array.from(this.outgoing.values(), async (call) => {
         const connection = call.peerConnection;
         if (connection?.signalingState !== 'stable') return;
         const sender = connection.getSenders().find(({ track }) => track?.kind === 'video');
-        if (sender) return limitSender(sender, profile);
+        if (sender && capture.senderProfiles.get(sender) !== profile && await limitSender(sender, profile)) {
+          capture.senderProfiles.set(sender, profile);
+        }
       }));
     });
   }
@@ -568,6 +621,7 @@ export class Room {
     this.pendingControls.clear();
     this.people = [];
     this.presenter = null;
+    this.markSession = null;
     this.turnRequests = [];
     this.turnOffer = null;
     this.notice = message;

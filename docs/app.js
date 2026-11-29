@@ -1,11 +1,15 @@
-import { createRoomKey, getRoomKey, Room, stopStream } from './room.js?v=3';
-import { captureConstraints, videoProfile } from './quality.js';
+import { createRoomKey, getRoomKey, Room, stopStream } from './room.js?v=4';
+import { captureConstraints, videoProfile } from './quality.js?v=4';
 import { VoicePanel } from './voice-panel.js';
 import { videoStats } from './video-stats.js';
+import { Markup } from './markup.js';
+import { ViewModes } from './view-modes.js';
 
 const byId = (id) => document.getElementById(id);
 const ui = Object.fromEntries(Array.from(document.querySelectorAll('[id]:not(symbol)'), (element) => [element.id, element]));
 const voicePanel = new VoicePanel(ui);
+const markup = new Markup(ui);
+const viewModes = new ViewModes(ui, markup);
 const guestKey = getRoomKey(location);
 const invalidLink = !guestKey && new URLSearchParams(location.hash.slice(1)).has('sala');
 const canConnect = Boolean(window.Peer && window.RTCPeerConnection && window.crypto?.subtle);
@@ -52,7 +56,7 @@ function openRoom() {
   const nextRoom = new Room(guestKey || createRoomKey(), !guestKey, () => {
     if (nextRoom.status !== 'connecting') resolveReady(nextRoom.status === 'active');
     if (room === nextRoom) render();
-  });
+  }, (mark) => { if (room === nextRoom) markup.receive(mark); });
   room = nextRoom;
   room.setQuality(ui.quality.value);
   room.voice.setVolume(Number(ui['voice-volume'].value) / 100);
@@ -69,6 +73,7 @@ function showScreen(nextStream, mine) {
   if (stream === nextStream) return;
   stream = nextStream;
   ui.screen.hidden = !stream;
+  ui['video-surface'].hidden = !stream;
   ui.placeholder.hidden = Boolean(stream);
   ui['video-play'].hidden = true;
   ui.resolution.hidden = true;
@@ -240,6 +245,8 @@ function render() {
   renderPeople();
   voicePanel.render(room);
   showScreen(hasVideo ? media : null, mine);
+  markup.sync(room, hasVideo);
+  viewModes.sync(active, hasOtherPresenter && hasVideo);
   syncSound();
 }
 
@@ -253,7 +260,7 @@ async function startScreen() {
   render();
   let capture;
   try {
-    const profile = videoProfile(ui.quality.value, (room?.people.length ?? 1) - 1);
+    const profile = videoProfile(ui.quality.value);
     // The browser only opens the capture picker during a direct user gesture.
     const request = navigator.mediaDevices.getDisplayMedia({
       video: captureConstraints(profile),
