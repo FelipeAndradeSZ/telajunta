@@ -1,9 +1,11 @@
 import { captureConstraints, limitSender, videoProfile } from './quality.js';
+import { Voice } from './voice.js';
 
 const protocol = 'telajunta-1';
 const maxPeople = 6;
 const connectionTimeout = 16000;
 const videoWait = 7000;
+const turnWait = 60000;
 const peerOptions = {
   config: { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }] },
 };
@@ -46,11 +48,14 @@ export class Room {
     this.incoming = new Set();
     this.people = [];
     this.presenter = null;
+    this.turnRequests = [];
+    this.turnOffer = null;
     this.status = 'connecting';
     this.nextGuest = 1;
     this.notice = '';
     this.quality = 'auto';
     this.videoAttempts = 0;
+    this.voice = new Voice(this, protocol);
   }
 
   connect() {
@@ -66,9 +71,10 @@ export class Room {
       this.reconnectTimer = null;
       if (this.status === 'active') {
         if (this.presenter?.id === this.id) this.callViewers();
+        if (this.voiceEnabled) this.voice.sync();
         this.setNotice('');
       } else if (this.owner) {
-        this.members.set(id, { id, name: 'Anfitrião' });
+        this.members.set(id, { id, name: 'Anfitrião', voice: true, mic: null });
         this.publishState();
       } else {
         this.joinOwner();
@@ -78,7 +84,9 @@ export class Room {
       if (this.owner && connection.metadata === protocol) this.acceptMember(connection);
       else connection.close();
     });
-    this.peer.on('call', (call) => this.acceptCall(call));
+    this.peer.on('call', (call) => {
+      if (!this.voice.accept(call)) this.acceptCall(call);
+    });
     this.peer.on('disconnected', () => this.reconnect());
     this.peer.on('error', (error) => this.peerError(error));
     this.peer.on('close', () => this.close('A conexão da sala foi encerrada.'));
@@ -128,7 +136,9 @@ export class Room {
       this.pendingControls.delete(connection);
       if (this.status !== 'closed' && this.members.get(connection.peer)?.connection === connection) {
         this.members.delete(connection.peer);
+        this.removeTurn(connection.peer);
         if (this.presenter?.id === connection.peer) this.presenter = null;
+        if (!this.presenter && !this.turnOffer) this.offerNextTurn();
         this.publishState();
       }
     };
@@ -151,7 +161,7 @@ export class Room {
         setTimeout(() => connection.close(), 1000);
         return;
       }
-      this.members.set(connection.peer, { id: connection.peer, name: `Convidado ${this.nextGuest++}`, connection });
+      this.members.set(connection.peer, { id: connection.peer, name: `Convidado ${this.nextGuest++}`, connection, voice: message.voice === true, mic: null });
       this.publishState();
     });
   }
@@ -168,7 +178,7 @@ export class Room {
         const proof = await this.proof('guest', this.id, message.nonce);
         if (!this.control.open) return;
         authenticated = true;
-        this.control.send({ type: 'join', proof });
+        this.control.send({ type: 'join', proof, voice: true });
         return;
       }
       if (!authenticated || this.status === 'closed') return;
@@ -193,21 +203,49 @@ export class Room {
   }
 
   handleCommand(id, message) {
-    if (this.status !== 'active' || !this.members.has(id)) return;
+    const member = this.members.get(id);
+    if (this.status !== 'active' || !member) return;
     switch (message?.type) {
       case 'start':
         if (!tokenPattern.test(message.token ?? '')) return;
-        if (this.presenter) {
+        if (!this.canTakeScreen(id)) {
           if (id === this.id) this.captureRejected(message.token);
           else this.members.get(id).connection.send({ type: 'reject', token: message.token });
           return;
         }
         this.presenter = { id, token: message.token };
+        this.removeTurn(id);
         this.publishState();
         break;
       case 'stop':
         if (this.presenter?.id === id && this.presenter.token === message.token) {
           this.presenter = null;
+          if (!this.turnOffer) this.offerNextTurn();
+          this.publishState();
+        }
+        break;
+      case 'mic':
+        if (member.voice && (message.token === null || tokenPattern.test(message.token ?? '')) && member.mic !== message.token) {
+          member.mic = message.token;
+          this.publishState();
+        }
+        break;
+      case 'request-turn':
+        if (member.voice && this.presenter && this.presenter.id !== id && !this.turnRequests.includes(id)) {
+          this.turnRequests = [...this.turnRequests, id];
+          this.publishState();
+        }
+        break;
+      case 'cancel-turn':
+        if (this.turnRequests.includes(id)) {
+          this.removeTurn(id);
+          if (!this.presenter && !this.turnOffer) this.offerNextTurn();
+          this.publishState();
+        }
+        break;
+      case 'pass-turn':
+        if (this.presenter?.id === id && !this.turnOffer && this.turnRequests.length) {
+          this.offerNextTurn();
           this.publishState();
         }
         break;
@@ -221,20 +259,53 @@ export class Room {
     }
   }
 
+  canTakeScreen(id = this.id) {
+    return this.turnOffer ? this.turnOffer === id : !this.presenter;
+  }
+
+  removeTurn(id) {
+    this.turnRequests = this.turnRequests.filter((requester) => requester !== id);
+    if (this.turnOffer === id) {
+      clearTimeout(this.turnTimer);
+      this.turnOffer = null;
+    }
+  }
+
+  offerNextTurn() {
+    const id = this.turnRequests[0];
+    if (!id) return;
+    this.turnOffer = id;
+    this.turnTimer = setTimeout(() => {
+      this.removeTurn(id);
+      if (!this.presenter) this.offerNextTurn();
+      this.publishState();
+    }, turnWait);
+  }
+
+  startMicrophone(stream) {
+    if (this.status === 'active' && this.voiceEnabled) return this.voice.start(stream, randomToken());
+    stopStream(stream);
+    return false;
+  }
+
   publishState() {
-    const people = Array.from(this.members.values(), ({ id, name }) => ({ id, name }));
-    const state = { type: 'state', people, presenter: this.presenter };
+    const people = Array.from(this.members.values(), ({ id, name, voice, mic }) => ({ id, name, voice, mic }));
+    const state = { type: 'state', people, presenter: this.presenter, voiceEnabled: true, turnRequests: this.turnRequests, turnOffer: this.turnOffer };
     for (const { connection } of this.members.values()) {
       if (connection?.open) connection.send(state);
     }
     this.applyState(state);
   }
 
-  applyState({ people, presenter }) {
+  applyState({ people, presenter, voiceEnabled, turnRequests, turnOffer }) {
     if (!Array.isArray(people) || !people.some(({ id }) => id === this.id)) return;
     const changed = this.presentationToken !== presenter?.token;
+    if (changed && this.capture?.token && this.capture.token === this.presentationToken) this.releaseCapture();
     this.people = people;
     this.presenter = presenter;
+    this.voiceEnabled = voiceEnabled === true;
+    this.turnRequests = turnRequests ?? [];
+    this.turnOffer = turnOffer ?? null;
     this.presentationToken = presenter?.token;
     this.status = 'active';
     clearTimeout(this.connectTimer);
@@ -252,11 +323,12 @@ export class Room {
       this.updateCaptureQuality();
     }
     for (const entry of this.incoming) this.answerCall(entry);
+    if (this.voiceEnabled) this.voice.sync();
     this.onChange();
   }
 
   start(stream, profile) {
-    if (this.status !== 'active' || this.presenter || this.capture || stream.getVideoTracks()[0]?.readyState !== 'live') {
+    if (this.status !== 'active' || !this.canTakeScreen() || this.capture || stream.getVideoTracks()[0]?.readyState !== 'live') {
       stopStream(stream);
       return false;
     }
@@ -277,19 +349,24 @@ export class Room {
 
   stop() {
     if (!this.capture) return;
-    const { token, stream, timer } = this.capture;
+    const token = this.capture.token;
+    this.releaseCapture();
+    this.sendCommand({ type: 'stop', token });
+    this.onChange();
+  }
+
+  releaseCapture() {
+    const { stream, timer } = this.capture;
     this.capture = null;
     clearTimeout(timer);
     stopStream(stream);
     this.clearOutgoing();
-    this.sendCommand({ type: 'stop', token });
-    this.onChange();
   }
 
   captureRejected(token) {
     if (this.capture?.token !== token) return;
     this.stop();
-    this.setNotice('Já há alguém apresentando. Tente novamente quando essa transmissão terminar.');
+    this.setNotice('Sua vez terminou ou outra pessoa começou a apresentar. Tente novamente quando a tela estiver livre.');
   }
 
   setQuality(quality) {
@@ -477,6 +554,8 @@ export class Room {
     clearTimeout(this.connectTimer);
     clearTimeout(this.reconnectTimer);
     clearTimeout(this.videoTimer);
+    clearTimeout(this.turnTimer);
+    this.voice.close();
     clearTimeout(this.capture?.timer);
     stopStream(this.capture?.stream);
     this.capture = null;
@@ -489,6 +568,8 @@ export class Room {
     this.pendingControls.clear();
     this.people = [];
     this.presenter = null;
+    this.turnRequests = [];
+    this.turnOffer = null;
     this.notice = message;
     this.onChange();
   }

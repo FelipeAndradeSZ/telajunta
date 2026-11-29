@@ -92,6 +92,11 @@ strong { font-weight: 650; }
 .audio-option input:checked + .switch::before { justify-self: end; background: #241941; }
 .audio-option input:focus-visible + .switch { outline: 2px solid #d7ceff; outline-offset: 4px; }
 .notice { margin: 0 1.125rem .95rem; padding: .6rem .75rem; color: #e8d7a8; background: #342a20; border-radius: .5rem; font-size: .875rem; line-height: 1.45; overflow-wrap: anywhere; }
+.turn-status { margin: 0 1.125rem .95rem; padding: .65rem .75rem; color: #ded4ff; background: #2a2240; border-radius: .5rem; font-size: .875rem; line-height: 1.45; }
+.connection-details { padding: .7rem 1.125rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .875rem; }
+.connection-details summary { width: fit-content; cursor: pointer; }
+.connection-details dl { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; margin: .6rem 0 .3rem; }
+.connection-details dd { margin: .2rem 0 0; color: #e4d9ff; font-variant-numeric: tabular-nums; }
 
 .sidebar { display: grid; gap: 1.125rem; }
 .sidebar .card { padding: 1.125rem; }
@@ -113,6 +118,16 @@ strong { font-weight: 650; }
 .person .avatar .icon { width: 1.05rem; height: 1.05rem; }
 .person-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .person-state { margin-left: auto; color: var(--green); font-size: .8125rem; }
+.person-mic { display: grid; place-items: center; width: 1.55rem; height: 1.55rem; border-radius: .4rem; color: #b6a9d4; }
+.person-mic .icon { width: 1rem; height: 1rem; }
+.person-mic[data-speaking] { color: var(--green); background: #193426; }
+.voice-toggle { width: 100%; margin-top: .75rem; }
+.voice-toggle[data-live] { color: var(--green); background: #1c3028; border-color: #375648; }
+.mic-level { display: block; width: 100%; height: .4rem; margin-top: .55rem; accent-color: var(--green); }
+.voice-volume { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: .35rem; margin-top: .85rem; color: var(--muted); font-size: .875rem; }
+.voice-volume input { width: 100%; margin: 0; grid-column: 1 / -1; accent-color: var(--accent-strong); }
+.voice-volume span { color: #e1d6f6; font-variant-numeric: tabular-nums; }
+.voice-message { margin-top: .65rem; color: #e8d7a8; line-height: 1.4; font-size: .875rem; }
 .exit { margin-top: .65rem; width: 100%; border-color: var(--line); }
 .footer { display: flex; align-items: center; gap: .5rem 1.1rem; flex-wrap: wrap; padding-top: 1.15rem; color: #a59db8; font-size: .8125rem; }
 .footer span { display: inline-flex; align-items: center; gap: .38rem; }

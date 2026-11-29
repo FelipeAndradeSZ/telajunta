@@ -1,8 +1,11 @@
-import { createRoomKey, getRoomKey, Room, stopStream } from './room.js?v=2';
+import { createRoomKey, getRoomKey, Room, stopStream } from './room.js?v=3';
 import { captureConstraints, videoProfile } from './quality.js';
+import { VoicePanel } from './voice-panel.js';
+import { videoStats } from './video-stats.js';
 
 const byId = (id) => document.getElementById(id);
 const ui = Object.fromEntries(Array.from(document.querySelectorAll('[id]:not(symbol)'), (element) => [element.id, element]));
+const voicePanel = new VoicePanel(ui);
 const guestKey = getRoomKey(location);
 const invalidLink = !guestKey && new URLSearchParams(location.hash.slice(1)).has('sala');
 const canConnect = Boolean(window.Peer && window.RTCPeerConnection && window.crypto?.subtle);
@@ -18,6 +21,8 @@ let stream;
 let lastPeople;
 let lastPresenter;
 let viewerMuted = false;
+let diagnosticsTimer;
+let diagnosticsRequest = 0;
 
 try {
   const saved = localStorage.getItem('telajunta-quality');
@@ -50,6 +55,7 @@ function openRoom() {
   });
   room = nextRoom;
   room.setQuality(ui.quality.value);
+  room.voice.setVolume(Number(ui['voice-volume'].value) / 100);
   try {
     nextRoom.connect();
   } catch {
@@ -114,14 +120,57 @@ function renderPeople() {
   count.textContent = people.length;
   count.setAttribute('aria-label', `${people.length} ${people.length === 1 ? 'participante' : 'participantes'}`);
   ui['people-empty'].hidden = people.length > 0;
-  ui.people.replaceChildren(...people.map(({ id, name }) => {
+  ui.people.replaceChildren(...people.map(({ id, name, mic }) => {
     const entry = document.createElement('li');
     entry.className = 'person';
     entry.innerHTML = '<span class="avatar"><svg class="icon" aria-hidden="true"><use href="#i-person"/></svg></span><span class="person-name"></span><span class="person-state"></span>';
     entry.querySelector('.person-name').textContent = id === room.id ? `${name} · Você` : name;
     entry.querySelector('.person-state').textContent = room.presenter?.id === id ? 'Apresentando' : '';
+    if (mic) {
+      const icon = document.createElement('span');
+      icon.className = 'person-mic';
+      icon.dataset.mic = id;
+      icon.setAttribute('role', 'img');
+      icon.setAttribute('aria-label', 'Microfone ligado');
+      icon.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-mic"/></svg>';
+      entry.append(icon);
+    }
     return entry;
   }));
+}
+
+function renderTurn(active, mine) {
+  const requested = active && room.turnRequests.includes(room.id);
+  const myOffer = active && room.turnOffer === room.id;
+  const showRequest = active && room.voiceEnabled && canShare && !mine && (room.presenter || requested);
+  const next = active && room.people.find(({ id }) => id === room.turnRequests[0]);
+  const offered = active && room.people.find(({ id }) => id === room.turnOffer);
+  ui['request-turn'].hidden = !showRequest;
+  ui['request-turn'].textContent = requested ? (myOffer ? 'Liberar minha vez' : 'Sair da fila') : 'Pedir a vez';
+  ui['pass-turn'].hidden = !mine || !next || Boolean(offered);
+  if (next) ui['pass-turn'].textContent = `Passar para ${next.name}`;
+
+  let message = '';
+  if (myOffer) message = 'É sua vez. Clique em Compartilhar agora e escolha a tela.';
+  else if (offered) message = `A vez está reservada para ${offered.name}.`;
+  else if (requested) message = `Sua posição na fila é ${room.turnRequests.indexOf(room.id) + 1}.`;
+  ui['turn-status'].hidden = !message;
+  if (ui['turn-status'].textContent !== message) ui['turn-status'].textContent = message;
+}
+
+function writeDiagnostics({ fps, rtt, relay } = {}) {
+  ui['network-fps'].textContent = fps == null ? '—' : `${fps} fps`;
+  ui['network-rtt'].textContent = rtt == null ? '—' : `${rtt} ms`;
+  ui['network-type'].textContent = relay == null ? '—' : relay ? 'Por retransmissor' : 'Direta';
+}
+
+async function refreshDiagnostics() {
+  if (!room?.presenter || !ui['connection-details'].open) return;
+  const target = room;
+  const token = target.presenter.token;
+  const request = ++diagnosticsRequest;
+  const summary = await videoStats(target);
+  if (room === target && target.presenter?.token === token && request === diagnosticsRequest) writeDiagnostics(summary);
 }
 
 function render() {
@@ -130,6 +179,8 @@ function render() {
   const presenter = room?.presenter;
   const mine = Boolean(presenter && presenter.id === room.id);
   const hasOtherPresenter = Boolean(presenter && !mine);
+  const myOffer = active && room.turnOffer === room.id;
+  const anotherTurn = active && !room.canTakeScreen() && !mine;
   const pending = Boolean(room?.capture && !mine);
   const media = room?.stream;
   const hasVideo = media?.getVideoTracks().some((track) => track.readyState === 'live') ?? false;
@@ -140,20 +191,22 @@ function render() {
   ui['live-state'].dataset.state = state;
   ui['live-label'].textContent = text;
   ui.share.hidden = invalidLink || Boolean(guestKey && !active);
-  ui.share.disabled = !mine && (openingCapture || pending || hasOtherPresenter || !canShare);
+  ui.share.disabled = !mine && (openingCapture || pending || anotherTurn || !canShare);
+  if (hasOtherPresenter && !myOffer && active && room.voiceEnabled && canShare) ui.share.hidden = true;
   ui.share.toggleAttribute('data-stop', mine);
   ui['share-icon'].setAttribute('href', mine ? '#i-stop' : '#i-share');
   ui['share-label'].textContent = mine ? 'Parar transmissão'
     : openingCapture || pending ? 'Preparando…'
-      : hasOtherPresenter ? 'Alguém está apresentando'
-        : 'Iniciar transmissão';
+      : myOffer ? 'Compartilhar agora'
+        : active && room.turnOffer ? 'Vez reservada'
+          : hasOtherPresenter ? 'Alguém está apresentando' : 'Iniciar transmissão';
   ui.join.hidden = !guestKey || active;
   ui.join.disabled = connecting;
   ui.join.textContent = connecting ? 'Entrando…' : room?.status === 'closed' ? 'Tentar entrar novamente' : 'Entrar na sala';
   ui['retry-video'].hidden = !hasOtherPresenter || hasVideo || !room.videoTimeout;
-  ui['quality-option'].hidden = !canShare || ui.share.hidden || hasOtherPresenter;
+  ui['quality-option'].hidden = !canShare || ui.share.hidden || (hasOtherPresenter && !myOffer);
   ui.quality.disabled = openingCapture;
-  ui['audio-option'].hidden = !canShare || ui.share.hidden || Boolean(presenter);
+  ui['audio-option'].hidden = !canShare || ui.share.hidden || (Boolean(presenter) && !myOffer);
   ui['audio-status'].hidden = !hasVideo;
   ui['audio-icon'].setAttribute('href', hasAudio ? '#i-sound' : '#i-mute');
   ui['audio-label'].textContent = hasAudio ? (mine ? 'Áudio sendo enviado' : 'Áudio disponível') : 'Sem áudio da tela';
@@ -174,11 +227,18 @@ function render() {
   ui['copy-label'].textContent = copied && availableLink ? 'Link copiado' : availableLink ? 'Copiar convite' : connecting ? 'Criando sala…' : 'Criar link da sala';
   ui.exit.hidden = !active && !connecting;
   ui['exit-label'].textContent = connecting ? 'Cancelar' : guestKey ? 'Sair da sala' : 'Encerrar sala';
+  ui['connection-details'].hidden = !presenter;
+  if (!presenter) {
+    ui['connection-details'].open = false;
+    writeDiagnostics();
+  }
 
   const message = notice || room?.notice || (!canShare && !ui.share.hidden ? 'Para apresentar, abra a sala no Chrome ou Edge em um computador. Você pode assistir neste dispositivo.' : '');
   ui.notice.hidden = !message;
   ui.notice.textContent = message;
+  renderTurn(active, mine);
   renderPeople();
+  voicePanel.render(room);
   showScreen(hasVideo ? media : null, mine);
   syncSound();
 }
@@ -197,7 +257,7 @@ async function startScreen() {
     // The browser only opens the capture picker during a direct user gesture.
     const request = navigator.mediaDevices.getDisplayMedia({
       video: captureConstraints(profile),
-      audio: ui['capture-audio'].checked,
+      audio: ui['capture-audio'].checked ? { restrictOwnAudio: true } : false,
       selfBrowserSurface: 'exclude',
       systemAudio: ui['capture-audio'].checked ? 'include' : 'exclude',
       surfaceSwitching: 'include',
@@ -261,6 +321,17 @@ ui.exit.addEventListener('click', () => {
   room?.close();
 });
 ui['retry-video'].addEventListener('click', () => room?.retryVideo());
+ui['request-turn'].addEventListener('click', () => {
+  if (room?.status === 'active') room.sendCommand({ type: room.turnRequests.includes(room.id) ? 'cancel-turn' : 'request-turn' });
+});
+ui['pass-turn'].addEventListener('click', () => room?.sendCommand({ type: 'pass-turn' }));
+ui['connection-details'].addEventListener('toggle', () => {
+  clearInterval(diagnosticsTimer);
+  if (ui['connection-details'].open) {
+    refreshDiagnostics();
+    diagnosticsTimer = setInterval(refreshDiagnostics, 2000);
+  }
+});
 ui.quality.addEventListener('change', () => {
   room?.setQuality(ui.quality.value);
   try {
