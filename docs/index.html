@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Compartilhe a tela e reveze a apresentação com seus amigos em uma sala ao vivo.">
+  <title>TelaJunta — Compartilhe sua tela</title>
+  <link rel="icon" href="./marca.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="./vendor/peerjs.min.js"></script>
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-screen" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4m0-7V7m-3 3 3-3 3 3"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a4 4 0 0 0 6 .5l3-3a4 4 0 0 0-5.7-5.7l-1.7 1.7m2.4 4.5a4 4 0 0 0-6-.5l-3 3a4 4 0 0 0 5.7 5.7l1.7-1.7"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m2-14.9a3 3 0 0 1 0 5.8m4 9.1v-2a4 4 0 0 0-3-3.9"/></symbol>
+    <symbol id="i-person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3"/><path d="M5 20v-1a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v1"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 .5c0 1.5-2.5 1.9-2.5 3.5m0 3h.01"/></symbol>
+    <symbol id="i-sound" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 9a4 4 0 0 1 0 6m2.5-8a7 7 0 0 1 0 10"/></symbol>
+    <symbol id="i-mute" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zm13 1 5 5m0-5-5 5"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></symbol>
+    <symbol id="i-exit" viewBox="0 0 24 24"><path d="M11 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5m-2-8h11m-4-4 4 4-4 4"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12m0-12L6 18"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 3.5v3"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+  </svg>
+  <header class="topbar">
+    <div class="container topbar-content">
+      <a href="./" id="home-link" class="brand" aria-label="TelaJunta, início"><img src="./marca.svg" width="36" height="36" alt=""><span>Tela<span class="brand-accent">Junta</span></span></a>
+      <button class="button button-quiet" id="help" type="button"><svg class="icon"><use href="#i-help"/></svg> Como funciona</button>
+    </div>
+  </header>
+
+  <main class="container workspace">
+    <div class="heading">
+      <h1 id="page-title">Compartilhe sua tela</h1>
+      <p id="page-caption">Crie uma sala, convide seus amigos e reveze quem apresenta.</p>
+    </div>
+
+    <div class="layout">
+      <section class="card broadcast" aria-labelledby="stage-title">
+        <div class="broadcast-header">
+          <h2 id="stage-title"><svg class="icon"><use href="#i-screen"/></svg> Transmissão</h2>
+          <span class="live-state" id="live-state" role="status"><span class="dot"></span><span id="live-label">Fora do ar</span></span>
+        </div>
+        <div class="stage" id="stage">
+          <div class="stage-grid" aria-hidden="true"></div>
+          <div class="corners" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+          <div class="placeholder" id="placeholder">
+            <div class="screen-mark"><svg class="icon"><use href="#i-share"/></svg></div>
+            <h3 id="empty-title">Sua tela aparece aqui</h3>
+            <p id="empty-caption">Escolha uma tela, janela ou aba ao iniciar.</p>
+          </div>
+          <video id="screen" playsinline controls disablepictureinpicture controlslist="nodownload noremoteplayback" aria-label="Vídeo da transmissão" hidden></video>
+          <button class="button button-primary video-play" id="video-play" type="button" hidden>Reproduzir vídeo</button>
+        </div>
+        <div class="broadcast-controls">
+          <div class="actions">
+            <button class="button button-primary" type="button" id="share"><svg class="icon"><use id="share-icon" href="#i-share"/></svg><span id="share-label">Iniciar transmissão</span></button>
+            <button class="button button-secondary" type="button" id="join" hidden>Entrar na sala</button>
+            <button class="button button-secondary" type="button" id="retry-video" hidden>Reconectar vídeo</button>
+          </div>
+          <label class="audio-option" id="audio-option"><svg class="icon"><use href="#i-sound"/></svg><span>Pedir áudio</span><input id="capture-audio" type="checkbox" checked><span class="switch" aria-hidden="true"></span></label>
+          <span class="audio-status" id="audio-status" hidden><svg class="icon"><use id="audio-icon" href="#i-sound"/></svg><span id="audio-label"></span></span>
+        </div>
+        <p class="notice" id="notice" role="status" hidden></p>
+      </section>
+
+      <aside class="sidebar" aria-label="Controles da sala">
+        <section class="card room-card" aria-labelledby="room-title">
+          <div class="card-label"><span class="tile"><svg class="icon"><use href="#i-link"/></svg></span><h2 id="room-title">Convite da sala</h2></div>
+          <p class="card-description" id="invite-caption">Envie o link para seus amigos entrarem na mesma sala.</p>
+          <label class="sr-only" for="invite">Link da sala</label>
+          <input id="invite" class="invite" type="text" readonly placeholder="O link aparece aqui" autocomplete="off" spellcheck="false">
+          <button class="button button-secondary copy" type="button" id="copy"><svg class="icon"><use id="copy-icon" href="#i-link"/></svg><span id="copy-label">Criar link da sala</span></button>
+          <div class="access-note"><svg class="icon"><use href="#i-lock"/></svg><span>Quem tem o link pode entrar.</span></div>
+        </section>
+
+        <section class="card people-card" aria-labelledby="people-title">
+          <div class="card-label"><span class="tile"><svg class="icon"><use href="#i-users"/></svg></span><h2 id="people-title">Na sala</h2><span class="count" id="people-count" aria-label="Nenhum participante conectado">0</span></div>
+          <ul class="people" id="people" aria-label="Participantes"></ul>
+          <p class="card-description people-empty" id="people-empty">Os participantes aparecem aqui ao entrar.</p>
+          <button class="button button-quiet exit" id="exit" type="button" hidden><svg class="icon"><use href="#i-exit"/></svg><span id="exit-label">Sair da sala</span></button>
+        </section>
+      </aside>
+    </div>
+    <footer class="footer"><span><svg class="icon"><use href="#i-users"/></svg> Até 6 pessoas por sala</span><span>Uma tela por vez</span></footer>
+  </main>
+
+  <dialog id="help-dialog" aria-labelledby="help-title">
+    <div class="dialog-content">
+      <form method="dialog"><button type="submit" class="button button-quiet icon-button" aria-label="Fechar"><svg class="icon"><use href="#i-close"/></svg></button></form>
+      <h2 id="help-title">Como funciona</h2>
+      <ol>
+        <li>Crie o link da sala e envie aos seus amigos.</li>
+        <li>No computador, clique em <strong>Iniciar transmissão</strong> e escolha a tela, janela ou aba.</li>
+        <li>Quando você parar, qualquer pessoa na sala pode compartilhar a própria tela.</li>
+      </ol>
+      <p>O navegador decide quais fontes podem compartilhar áudio. No Chrome ou Edge, tente escolher uma aba e ativar a opção de áudio no seletor.</p>
+      <p>Se você criou a sala, mantenha esta aba aberta enquanto seus amigos usam a transmissão.</p>
+    </div>
+  </dialog>
+</body>
+</html>
