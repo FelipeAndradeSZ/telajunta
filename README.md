@@ -10,6 +10,8 @@ Sala de compartilhamento de tela para até seis pessoas. Qualquer participante p
 
 A aba de quem criou a sala precisa ficar aberta. Para enviar o áudio, deixe **Pedir áudio** marcado e, quando o seletor oferecer essa opção, habilite-a também. Compartilhar uma aba no Chrome ou Edge costuma ser a opção mais compatível. Celulares com navegador compatível podem assistir.
 
+Em **Qualidade**, a opção **Automática** usa até 720p e 30 fps, reduzindo a resolução quando três ou mais pessoas estão assistindo. **Fluidez** permite até 60 fps, **Nitidez** permite até 1080p e **Economia** limita a captura a 540p. É possível trocar durante a transmissão. A resolução exibida acima do vídeo é a que o navegador está reproduzindo.
+
 Quem tem o convite pode entrar. O site não tem cadastro, gravação nem lista pública de salas. O vídeo e o áudio são enviados por WebRTC, com conexão direta quando possível. A sinalização usa o PeerJS Cloud, e a conexão depende da disponibilidade do serviço, das redes dos participantes e da velocidade de envio de quem apresenta.
 
 ## Publicação

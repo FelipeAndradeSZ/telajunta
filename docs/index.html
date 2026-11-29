@@ -8,9 +8,9 @@
   <meta name="description" content="Compartilhe a tela e reveze a apresentação com seus amigos em uma sala ao vivo.">
   <title>TelaJunta — Compartilhe sua tela</title>
   <link rel="icon" href="./marca.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./style.css?v=2">
   <script defer src="./vendor/peerjs.min.js"></script>
-  <script type="module" src="./app.js"></script>
+  <script type="module" src="./app.js?v=2"></script>
 </head>
 <body>
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -46,7 +46,10 @@
       <section class="card broadcast" aria-labelledby="stage-title">
         <div class="broadcast-header">
           <h2 id="stage-title"><svg class="icon"><use href="#i-screen"/></svg> Transmissão</h2>
-          <span class="live-state" id="live-state" role="status"><span class="dot"></span><span id="live-label">Fora do ar</span></span>
+          <div class="broadcast-status">
+            <span class="resolution" id="resolution" aria-label="Resolução do vídeo" hidden></span>
+            <span class="live-state" id="live-state" role="status"><span class="dot"></span><span id="live-label">Fora do ar</span></span>
+          </div>
         </div>
         <div class="stage" id="stage">
           <div class="stage-grid" aria-hidden="true"></div>
@@ -65,8 +68,17 @@
             <button class="button button-secondary" type="button" id="join" hidden>Entrar na sala</button>
             <button class="button button-secondary" type="button" id="retry-video" hidden>Reconectar vídeo</button>
           </div>
-          <label class="audio-option" id="audio-option"><svg class="icon"><use href="#i-sound"/></svg><span>Pedir áudio</span><input id="capture-audio" type="checkbox" checked><span class="switch" aria-hidden="true"></span></label>
-          <span class="audio-status" id="audio-status" hidden><svg class="icon"><use id="audio-icon" href="#i-sound"/></svg><span id="audio-label"></span></span>
+          <div class="video-settings">
+            <label class="quality-option" id="quality-option" for="quality"><span>Qualidade</span><span class="select-wrap"><select id="quality">
+              <option value="auto">Automática</option>
+              <option value="motion">Fluidez · até 60 fps</option>
+              <option value="detail">Nitidez · até 1080p</option>
+              <option value="economy">Economia · até 540p</option>
+            </select></span></label>
+            <label class="audio-option" id="audio-option"><svg class="icon"><use href="#i-sound"/></svg><span>Pedir áudio</span><input id="capture-audio" type="checkbox" checked><span class="switch" aria-hidden="true"></span></label>
+            <span class="audio-status" id="audio-status" hidden><svg class="icon"><use id="audio-icon" href="#i-sound"/></svg><span id="audio-label"></span></span>
+            <button class="button button-secondary sound-button" id="enable-sound" type="button" hidden><svg class="icon"><use href="#i-sound"/></svg> Ativar som</button>
+          </div>
         </div>
         <p class="notice" id="notice" role="status" hidden></p>
       </section>
@@ -101,6 +113,7 @@
         <li>No computador, clique em <strong>Iniciar transmissão</strong> e escolha a tela, janela ou aba.</li>
         <li>Quando você parar, qualquer pessoa na sala pode compartilhar a própria tela.</li>
       </ol>
+      <p>A qualidade <strong>Automática</strong> reduz o uso de internet em salas maiores. Use <strong>Fluidez</strong> para jogos e vídeos, <strong>Nitidez</strong> para textos pequenos ou <strong>Economia</strong> se a conexão estiver lenta.</p>
       <p>O navegador decide quais fontes podem compartilhar áudio. No Chrome ou Edge, tente escolher uma aba e ativar a opção de áudio no seletor.</p>
       <p>Se você criou a sala, mantenha esta aba aberta enquanto seus amigos usam a transmissão.</p>
     </div>

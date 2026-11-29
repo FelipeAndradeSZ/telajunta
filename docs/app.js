@@ -1,4 +1,5 @@
-import { createRoomKey, getRoomKey, Room, stopStream } from './room.js';
+import { createRoomKey, getRoomKey, Room, stopStream } from './room.js?v=2';
+import { captureConstraints, videoProfile } from './quality.js';
 
 const byId = (id) => document.getElementById(id);
 const ui = Object.fromEntries(Array.from(document.querySelectorAll('[id]:not(symbol)'), (element) => [element.id, element]));
@@ -14,6 +15,16 @@ let notice = invalidLink ? 'O convite está incompleto. Peça o link inteiro a q
 let copied = false;
 let copyTimer;
 let stream;
+let lastPeople;
+let lastPresenter;
+let viewerMuted = false;
+
+try {
+  const saved = localStorage.getItem('telajunta-quality');
+  if (Array.from(ui.quality.options).some((option) => option.value === saved)) ui.quality.value = saved;
+} catch {
+  // The room works when browser storage is unavailable.
+}
 
 function roomLink(key) {
   const url = new URL('./', location.href);
@@ -38,6 +49,7 @@ function openRoom() {
     if (room === nextRoom) render();
   });
   room = nextRoom;
+  room.setQuality(ui.quality.value);
   try {
     nextRoom.connect();
   } catch {
@@ -48,18 +60,39 @@ function openRoom() {
 }
 
 function showScreen(nextStream, mine) {
-  if (stream === nextStream && ui.screen.muted === mine) return;
+  if (stream === nextStream) return;
   stream = nextStream;
   ui.screen.hidden = !stream;
   ui.placeholder.hidden = Boolean(stream);
   ui['video-play'].hidden = true;
-  ui.screen.muted = mine;
+  ui.resolution.hidden = true;
+  ui.screen.muted = mine || viewerMuted;
   ui.screen.srcObject = stream;
   if (stream) {
-    ui.screen.play().catch(() => {
+    ui.screen.play().catch(async (error) => {
+      if (stream !== nextStream || !ui.screen.paused) return;
+      if (!mine && error.name === 'NotAllowedError' && !ui.screen.muted) {
+        viewerMuted = true;
+        ui.screen.muted = true;
+        syncSound();
+        try {
+          await ui.screen.play();
+          return;
+        } catch {
+          // Some browsers also require a gesture for muted playback.
+        }
+      }
       if (stream === nextStream && ui.screen.paused) ui['video-play'].hidden = false;
     });
   }
+}
+
+function syncSound() {
+  const watching = stream && room?.presenter && room.presenter.id !== room.id;
+  const hasAudio = stream?.getAudioTracks().some((track) => track.readyState === 'live');
+  ui['enable-sound'].hidden = !(watching && hasAudio && (ui.screen.muted || ui.screen.volume === 0));
+  if (!watching || !hasAudio) return;
+  ui['audio-status'].hidden = !ui['enable-sound'].hidden;
 }
 
 function statusText(active, connecting, presenter, hasVideo, mine) {
@@ -67,11 +100,16 @@ function statusText(active, connecting, presenter, hasVideo, mine) {
   if (!active) return ['idle', 'Fora do ar'];
   if (!presenter) return ['idle', 'Sala aberta'];
   if (mine || hasVideo) return ['live', 'Ao vivo'];
+  if (room.videoTimeout) return ['waiting', 'Vídeo indisponível'];
+  if (room.videoRecovering) return ['waiting', 'Reconectando vídeo'];
   return ['waiting', 'Conectando vídeo'];
 }
 
 function renderPeople() {
   const people = room?.people ?? [];
+  if (lastPeople === room?.people && lastPresenter === room?.presenter) return;
+  lastPeople = room?.people;
+  lastPresenter = room?.presenter;
   const count = ui['people-count'];
   count.textContent = people.length;
   count.setAttribute('aria-label', `${people.length} ${people.length === 1 ? 'participante' : 'participantes'}`);
@@ -113,16 +151,18 @@ function render() {
   ui.join.disabled = connecting;
   ui.join.textContent = connecting ? 'Entrando…' : room?.status === 'closed' ? 'Tentar entrar novamente' : 'Entrar na sala';
   ui['retry-video'].hidden = !hasOtherPresenter || hasVideo || !room.videoTimeout;
+  ui['quality-option'].hidden = !canShare || ui.share.hidden || hasOtherPresenter;
+  ui.quality.disabled = openingCapture;
   ui['audio-option'].hidden = !canShare || ui.share.hidden || Boolean(presenter);
   ui['audio-status'].hidden = !hasVideo;
   ui['audio-icon'].setAttribute('href', hasAudio ? '#i-sound' : '#i-mute');
   ui['audio-label'].textContent = hasAudio ? (mine ? 'Áudio sendo enviado' : 'Áudio disponível') : 'Sem áudio da tela';
-  ui['empty-title'].textContent = hasOtherPresenter ? (room.videoTimeout ? 'Não foi possível abrir o vídeo' : 'Conectando à transmissão…')
+  ui['empty-title'].textContent = hasOtherPresenter ? (room.videoTimeout ? 'Não foi possível abrir o vídeo' : room.videoRecovering ? 'Reconectando à transmissão…' : 'Conectando à transmissão…')
     : connecting ? 'Conectando à sala…'
       : guestKey && !active ? 'Você recebeu um convite'
         : active ? 'Aguardando alguém compartilhar'
           : 'Sua tela aparece aqui';
-  ui['empty-caption'].textContent = hasOtherPresenter ? (room.videoTimeout ? 'Tente reconectar o vídeo.' : 'Em instantes a tela aparece aqui.')
+  ui['empty-caption'].textContent = hasOtherPresenter ? (room.videoTimeout ? 'Tente reconectar o vídeo. Se continuar, experimente outra rede.' : 'Em instantes a tela aparece aqui.')
     : guestKey && !active ? 'Entre na sala para assistir ou apresentar.'
       : active ? 'Qualquer pessoa na sala pode iniciar a transmissão.'
         : 'Escolha uma tela, janela ou aba ao iniciar.';
@@ -140,6 +180,7 @@ function render() {
   ui.notice.textContent = message;
   renderPeople();
   showScreen(hasVideo ? media : null, mine);
+  syncSound();
 }
 
 async function startScreen() {
@@ -152,9 +193,10 @@ async function startScreen() {
   render();
   let capture;
   try {
+    const profile = videoProfile(ui.quality.value, (room?.people.length ?? 1) - 1);
     // The browser only opens the capture picker during a direct user gesture.
     const request = navigator.mediaDevices.getDisplayMedia({
-      video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30, max: 30 } },
+      video: captureConstraints(profile),
       audio: ui['capture-audio'].checked,
       selfBrowserSurface: 'exclude',
       systemAudio: ui['capture-audio'].checked ? 'include' : 'exclude',
@@ -167,7 +209,7 @@ async function startScreen() {
       stopStream(capture);
       return;
     }
-    if (!target.start(capture)) notice = 'A tela escolhida já foi fechada ou alguém começou a apresentar. Tente novamente.';
+    if (!target.start(capture, profile)) notice = 'A tela escolhida já foi fechada ou alguém começou a apresentar. Tente novamente.';
   } catch (error) {
     stopStream(capture);
     notice = error.name === 'NotAllowedError' || error.name === 'AbortError'
@@ -219,6 +261,14 @@ ui.exit.addEventListener('click', () => {
   room?.close();
 });
 ui['retry-video'].addEventListener('click', () => room?.retryVideo());
+ui.quality.addEventListener('change', () => {
+  room?.setQuality(ui.quality.value);
+  try {
+    localStorage.setItem('telajunta-quality', ui.quality.value);
+  } catch {
+    // The selection still applies to the current page.
+  }
+});
 ui['video-play'].addEventListener('click', async () => {
   try {
     await ui.screen.play();
@@ -228,6 +278,21 @@ ui['video-play'].addEventListener('click', async () => {
   }
 });
 ui.screen.addEventListener('playing', () => { ui['video-play'].hidden = true; });
+ui.screen.addEventListener('resize', () => {
+  const { videoWidth: width, videoHeight: height } = ui.screen;
+  ui.resolution.hidden = !stream || !width || !height;
+  if (!ui.resolution.hidden) ui.resolution.textContent = `${width} × ${height}`;
+});
+ui.screen.addEventListener('volumechange', () => {
+  if (stream && room?.presenter && room.presenter.id !== room.id) viewerMuted = ui.screen.muted;
+  syncSound();
+});
+ui['enable-sound'].addEventListener('click', () => {
+  viewerMuted = false;
+  ui.screen.muted = false;
+  if (ui.screen.volume === 0) ui.screen.volume = 1;
+  ui.screen.play().catch(() => { ui['video-play'].hidden = false; });
+});
 ui.help.addEventListener('click', () => byId('help-dialog').showModal());
 ui['home-link'].addEventListener('click', (event) => {
   if (!guestKey && !invalidLink) event.preventDefault();

@@ -1,6 +1,12 @@
+import { captureConstraints, limitSender, videoProfile } from './quality.js';
+
 const protocol = 'telajunta-1';
 const maxPeople = 6;
 const connectionTimeout = 16000;
+const videoWait = 7000;
+const peerOptions = {
+  config: { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }] },
+};
 const roomKeyPattern = /^[a-f0-9]{32}\.[a-f0-9]{32}$/;
 const tokenPattern = /^[a-f0-9]{32}$/;
 const encoder = new TextEncoder();
@@ -43,18 +49,23 @@ export class Room {
     this.status = 'connecting';
     this.nextGuest = 1;
     this.notice = '';
+    this.quality = 'auto';
+    this.videoAttempts = 0;
   }
 
   connect() {
-    this.peer = this.owner ? new Peer(this.roomId) : new Peer();
+    this.peer = this.owner ? new Peer(this.roomId, peerOptions) : new Peer(peerOptions);
     this.connectTimer = setTimeout(() => this.close(this.owner
       ? 'Não foi possível abrir a sala. Tente novamente.'
-      : 'A sala demorou para responder. Confira se quem criou a sala ainda está com a página aberta.'), connectionTimeout);
+      : 'A sala demorou para responder. Confira se o anfitrião ainda está na sala. Se estiver, tente entrar por outra rede.'), connectionTimeout);
     this.peer.on('open', (id) => {
       if (this.status === 'closed') return;
       this.id = id;
       this.reconnectAttempts = 0;
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
       if (this.status === 'active') {
+        if (this.presenter?.id === this.id) this.callViewers();
         this.setNotice('');
       } else if (this.owner) {
         this.members.set(id, { id, name: 'Anfitrião' });
@@ -231,25 +242,20 @@ export class Room {
     if (changed) {
       this.removeRemote();
       this.clearOutgoing();
-      this.resetVideoWait();
+      this.videoAttempts = 0;
+      this.videoRecovering = false;
+      this.waitForVideo();
     }
     if (presenter?.id === this.id && this.capture?.token === presenter.token) {
       clearTimeout(this.capture.timer);
-      for (const [id, call] of this.outgoing) {
-        if (!people.some((person) => person.id === id)) {
-          this.outgoing.delete(id);
-          call.close();
-        }
-      }
-      for (const { id } of people) {
-        if (id !== this.id && !this.outgoing.has(id)) this.openCall(id);
-      }
+      this.callViewers();
+      this.updateCaptureQuality();
     }
     for (const entry of this.incoming) this.answerCall(entry);
     this.onChange();
   }
 
-  start(stream) {
+  start(stream, profile) {
     if (this.status !== 'active' || this.presenter || this.capture || stream.getVideoTracks()[0]?.readyState !== 'live') {
       stopStream(stream);
       return false;
@@ -259,7 +265,7 @@ export class Room {
       this.stop();
       this.setNotice('A sala demorou para autorizar a transmissão. Tente novamente.');
     }, 6000);
-    this.capture = { stream, token, timer };
+    this.capture = { stream, token, timer, profile, qualityUpdates: Promise.resolve() };
     stream.getVideoTracks()[0].addEventListener('ended', () => {
       if (this.capture?.token === token) this.stop();
     }, { once: true });
@@ -286,11 +292,56 @@ export class Room {
     this.setNotice('Já há alguém apresentando. Tente novamente quando essa transmissão terminar.');
   }
 
+  setQuality(quality) {
+    this.quality = quality;
+    this.updateCaptureQuality();
+  }
+
+  updateCaptureQuality() {
+    const capture = this.capture;
+    if (!capture) return;
+    capture.qualityUpdates = capture.qualityUpdates.then(async () => {
+      if (this.capture !== capture) return;
+      const profile = videoProfile(this.quality, this.people.length - 1);
+      const track = capture.stream.getVideoTracks()[0];
+      if ('contentHint' in track) track.contentHint = profile.hint;
+      if (capture.profile !== profile) {
+        capture.profile = profile;
+        await track.applyConstraints(captureConstraints(profile)).catch(() => {});
+      }
+      if (this.capture !== capture) return;
+      await Promise.allSettled(Array.from(this.outgoing.values(), (call) => {
+        const connection = call.peerConnection;
+        if (connection?.signalingState !== 'stable') return;
+        const sender = connection.getSenders().find(({ track }) => track?.kind === 'video');
+        if (sender) return limitSender(sender, profile);
+      }));
+    });
+  }
+
+  callViewers() {
+    const viewers = new Set(this.people.map(({ id }) => id));
+    viewers.delete(this.id);
+    for (const [id, call] of this.outgoing) {
+      if (!viewers.has(id)) {
+        this.outgoing.delete(id);
+        call.close();
+      }
+    }
+    for (const id of viewers) {
+      if (!this.outgoing.has(id)) this.openCall(id);
+    }
+  }
+
   openCall(id) {
     if (!this.capture || this.peer.disconnected) return;
     const call = this.peer.call(id, this.capture.stream, { metadata: { protocol, token: this.capture.token } });
     if (!call) return;
     this.outgoing.set(id, call);
+    const connection = call.peerConnection;
+    connection?.addEventListener('signalingstatechange', () => {
+      if (connection.signalingState === 'stable' && this.outgoing.get(id) === call) this.updateCaptureQuality();
+    });
     call.on('error', () => call.close());
     call.on('close', () => {
       if (this.outgoing.get(id) === call) this.outgoing.delete(id);
@@ -321,51 +372,87 @@ export class Room {
     clearTimeout(timer);
     this.incoming.delete(entry);
     this.removeRemote();
-    this.remote = { call, stream: null };
-    call.on('stream', (stream) => {
-      if (this.remote?.call !== call) return;
-      this.remote.stream = stream;
-      clearTimeout(this.videoTimer);
+    const remote = { call, stream: null, ready: false };
+    this.remote = remote;
+    const ready = () => {
+      if (this.remote !== remote || remote.ready) return;
+      const track = remote.stream?.getVideoTracks()[0];
+      if (!track || track.muted || track.readyState !== 'live') return;
+      remote.ready = true;
+      this.videoAttempts = 0;
       this.videoTimeout = false;
-      for (const track of stream.getTracks()) track.addEventListener('ended', () => this.onChange(), { once: true });
-      this.onChange();
-    });
-    const lost = () => {
-      if (this.remote?.call !== call) return;
-      this.removeRemote();
-      this.resetVideoWait();
+      this.videoRecovering = false;
+      clearTimeout(this.videoTimer);
       this.onChange();
     };
+    const lost = () => {
+      if (this.remote === remote) this.recoverVideo();
+    };
+    const observeTrack = (track) => {
+      if (track.kind === 'video') {
+        track.addEventListener('unmute', ready);
+        track.addEventListener('ended', lost, { once: true });
+      } else {
+        track.addEventListener('ended', this.onChange, { once: true });
+      }
+    };
+    call.on('stream', (stream) => {
+      if (this.remote !== remote || remote.stream === stream) return;
+      remote.stream = stream;
+      for (const track of stream.getTracks()) observeTrack(track);
+      stream.addEventListener('addtrack', ({ track }) => {
+        observeTrack(track);
+        ready();
+        this.onChange();
+      });
+      ready();
+    });
     call.on('close', lost);
     call.on('error', lost);
     call.answer();
-    call.peerConnection?.addEventListener('connectionstatechange', () => {
-      if (call.peerConnection?.connectionState === 'failed') lost();
+    const connection = call.peerConnection;
+    connection?.addEventListener('iceconnectionstatechange', () => {
+      if (this.remote !== remote) return;
+      clearTimeout(remote.disconnectTimer);
+      if (connection.iceConnectionState === 'failed') lost();
+      if (connection.iceConnectionState === 'disconnected') remote.disconnectTimer = setTimeout(lost, 3000);
     });
   }
 
   removeRemote() {
     const remote = this.remote;
     this.remote = null;
+    clearTimeout(remote?.disconnectTimer);
     stopStream(remote?.stream);
     remote?.call.close();
   }
 
-  resetVideoWait() {
+  waitForVideo() {
     clearTimeout(this.videoTimer);
     this.videoTimeout = false;
     if (!this.presenter || this.presenter.id === this.id) return;
-    this.videoTimer = setTimeout(() => {
+    this.videoTimer = setTimeout(() => this.recoverVideo(), videoWait);
+  }
+
+  recoverVideo() {
+    if (this.status !== 'active' || !this.presenter || this.presenter.id === this.id) return;
+    this.removeRemote();
+    if (this.videoAttempts >= 2) {
+      clearTimeout(this.videoTimer);
       this.videoTimeout = true;
-      this.onChange();
-    }, 8500);
+      this.videoRecovering = false;
+    } else {
+      this.videoAttempts += 1;
+      this.videoRecovering = true;
+      this.waitForVideo();
+      this.sendCommand({ type: 'retry' });
+    }
+    this.onChange();
   }
 
   retryVideo() {
-    this.removeRemote();
-    this.resetVideoWait();
-    this.sendCommand({ type: 'retry' });
-    this.onChange();
+    this.videoAttempts = 0;
+    this.recoverVideo();
   }
 
   refreshCall({ guest, token }) {
@@ -408,6 +495,6 @@ export class Room {
 
   get stream() {
     if (this.presenter?.id === this.id && this.capture) return this.capture.stream;
-    return this.remote?.stream ?? null;
+    return this.remote?.ready ? this.remote.stream : null;
   }
 }
